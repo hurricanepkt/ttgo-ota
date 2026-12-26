@@ -232,7 +232,7 @@ void setup() {
   pinMode(BUTTON_WIFI, INPUT_PULLUP);
 
   tft.init();
-  tft.setRotation(1);
+  tft.setRotation(3);
   prefs.begin("ota");
   Serial.println("firmware " + versionName(FW_BUILD));
 
