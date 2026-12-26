@@ -1,0 +1,28 @@
+# ttgo-ota
+
+Firmware for a LILYGO TTGO T-Display (ESP32). Shows the firmware version and
+network info, and updates itself from this repo's releases.
+
+## Release
+Push to `main`. GitHub Actions builds, signs and publishes release `vN`
+(shown on the device as `v1.0.N`). Devices check every 5 minutes.
+
+## First flash (USB)
+Download `firmware.factory.bin` from the latest release, then:
+
+    esptool --chip esp32 --port COM3 write-flash 0x0 firmware.factory.bin
+
+This erases saved WiFi settings.
+
+## Device
+- **First boot:** join the `TTGO-xxxx` hotspot using the password on screen, then open `192.168.4.1`.
+- **Button GPIO35:** check for an update now.
+- **Button GPIO0, hold 3 s:** forget WiFi.
+
+## How updates are restricted
+- The download URL is fixed to this repo, over verified TLS.
+- The image must be signed with the `SIGNING_KEY` repo secret; `src/pubkey.h` holds the public half.
+- Only newer build numbers install. A build that fails to connect is rolled back and skipped.
+
+Anyone who can push to `main` can ship firmware to the device. If `SIGNING_KEY`
+is lost, generate a new pair and reflash over USB.

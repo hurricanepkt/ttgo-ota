@@ -1,0 +1,44 @@
+name: Build and release firmware
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      FW_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio==6.2.0
+      - run: pio run
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          mkdir dist
+          cp .pio/build/tdisplay/firmware.bin .pio/build/tdisplay/firmware.factory.bin dist/
+          echo "$FW_BUILD" > dist/version.txt
+          # The signature covers the build number too, so an old build cannot be passed off as new.
+          cat dist/version.txt dist/firmware.bin |
+            openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out dist/firmware.sig
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$FW_BUILD" dist/* --title "v1.0.$FW_BUILD" --generate-notes --target "$GITHUB_SHA"
