@@ -12,6 +12,7 @@
 #include <esp_ota_ops.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
+#include <qrcode.h>
 
 #include "pubkey.h"
 
@@ -186,20 +187,52 @@ static void markHealthy() {
   esp_ota_mark_app_valid_cancel_rollback();
 }
 
+// Draws a QR code filling the left square of the screen, with a white border.
+static void drawQr(esp_qrcode_handle_t qr) {
+  int size = esp_qrcode_get_size(qr);
+  int px = tft.height() / (size + 4);
+  int origin = (tft.height() - size * px) / 2;
+  tft.fillRect(0, 0, tft.height(), tft.height(), TFT_WHITE);
+  for (int y = 0; y < size; y++)
+    for (int x = 0; x < size; x++)
+      if (esp_qrcode_get_module(qr, x, y))
+        tft.fillRect(origin + x * px, origin + y * px, px, px, TFT_BLACK);
+}
+
+static void drawSetupScreen(const char *apName, const char *apPass) {
+  tft.fillScreen(TFT_BLACK);
+
+  // Phone cameras read this format as "join this network".
+  esp_qrcode_config_t qr = ESP_QRCODE_CONFIG_DEFAULT();
+  qr.display_func = drawQr;
+  String join = String("WIFI:T:WPA;S:") + apName + ";P:" + apPass + ";;";
+  esp_qrcode_generate(&qr, join.c_str());
+
+  tft.setTextPadding(0);
+  int x = tft.height() + 6;
+  auto text = [x](int y, const String &s, uint16_t colour) {
+    tft.setTextColor(colour, TFT_BLACK);
+    tft.drawString(s, x, y, 2);
+  };
+  text(2, "Scan to join", TFT_CYAN);
+  text(22, apName, TFT_YELLOW);
+  text(39, "password:", TFT_WHITE);
+  text(56, apPass, TFT_YELLOW);
+  text(78, "then open", TFT_WHITE);
+  text(95, "192.168.4.1", TFT_WHITE);
+  text(117, versionName(FW_BUILD), TFT_GREEN);
+}
+
 static void connectWiFi() {
-  WiFi.mode(WIFI_STA);  // radio on: esp_random() is weak without it
   WiFiManager wm;
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);  // from eFuse, so valid before WiFi starts
   char apName[10];
   snprintf(apName, sizeof(apName), "TTGO-%02X%02X", mac[4], mac[5]);
 
-  // Random per-device hotspot password, shown only on the screen.
-  String apPass = prefs.getString("appass", "");
-  if (apPass.isEmpty()) {
-    apPass = String(10000000 + esp_random() % 90000000);
-    prefs.putString("appass", apPass);
-  }
+  // Same on every boot and reflash. Note that the MAC is visible over the air.
+  char apPass[9];
+  snprintf(apPass, sizeof(apPass), "%02x%02x%02x%02x", mac[2], mac[3], mac[4], mac[5]);
 
   wm.setConfigPortalTimeout(180);
   // WiFiManager has its own firmware upload page. Claim its routes first so
@@ -210,22 +243,14 @@ static void connectWiFi() {
     wm.server->on("/u", refuse);
   });
   wm.setShowInfoUpdate(false);
-  wm.setAPCallback([apName, apPass](WiFiManager *) {
-    tft.fillScreen(TFT_BLACK);
-    line(2, "WiFi setup", TFT_CYAN, 4);
-    line(36, "1. On your phone, join:");
-    line(54, "   " + String(apName), TFT_YELLOW);
-    line(72, "   password " + apPass, TFT_YELLOW);
-    line(94, "2. Open 192.168.4.1");
-    line(116, "Firmware " + versionName(FW_BUILD), TFT_GREEN);
-  });
+  wm.setAPCallback([&apName, &apPass](WiFiManager *) { drawSetupScreen(apName, apPass); });
 
   tft.fillScreen(TFT_BLACK);
   line(2, "Firmware " + versionName(FW_BUILD), TFT_GREEN, 4);
   line(40, "Connecting to WiFi...");
 
   // Restart on timeout so a router that was merely slow to boot gets retried.
-  if (!wm.autoConnect(apName, apPass.c_str())) ESP.restart();
+  if (!wm.autoConnect(apName, apPass)) ESP.restart();
   tft.fillScreen(TFT_BLACK);
 }
 

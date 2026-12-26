@@ -15,7 +15,7 @@ Download `firmware.factory.bin` from the latest release, then:
 This erases saved WiFi settings.
 
 ## Device
-- **First boot:** join the `TTGO-xxxx` hotspot using the password on screen, then open `192.168.4.1`.
+- **First boot:** scan the QR code to join the `TTGO-xxxx` hotspot (or use the password on screen), then open `192.168.4.1`. The password is the last 8 hex digits of the MAC, so anyone nearby can work it out while the hotspot is up.
 - **Button GPIO35:** check for an update now.
 - **Button GPIO0, hold 3 s:** forget WiFi.
 
