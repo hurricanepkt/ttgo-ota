@@ -32,6 +32,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 TFT_eSPI tft;
 Preferences prefs;
 String updateStatus = "not checked yet";
+int page = 0;  // the status screen alternates between two pages
 
 static String versionName(uint32_t build) {
   return build ? "v1.0." + String(build) : String("dev");
@@ -43,21 +44,36 @@ static void line(int y, const String &text, uint16_t colour = TFT_WHITE, int fon
   tft.drawString(text, 4, y, font);
 }
 
+// A small caption with its value in large type underneath.
+static void item(int y, const String &label, const String &value, uint16_t colour = TFT_WHITE) {
+  line(y, label, TFT_CYAN);
+  int font = tft.textWidth(value, 4) <= tft.width() - 8 ? 4 : 2;  // long SSIDs shrink
+  line(y + 17, value, colour, font);
+}
+
 static void drawStatus() {
   bool up = WiFi.status() == WL_CONNECTED;
-  line(2, "Firmware " + versionName(FW_BUILD), TFT_GREEN, 4);
-  line(32, "SSID: " + (up ? WiFi.SSID() : String("(disconnected)")));
-  line(49, "IP:   " + (up ? WiFi.localIP().toString() : String("-")));
-  line(66, "GW:   " + (up ? WiFi.gatewayIP().toString() : String("-")));
-  line(83, "RSSI: " + (up ? String(WiFi.RSSI()) + " dBm" : String("-")));
-  line(100, "MAC:  " + WiFi.macAddress());
-  line(118, "Update: " + updateStatus, TFT_YELLOW);
+  if (page == 0) {
+    item(1, "Firmware: " + updateStatus, versionName(FW_BUILD), TFT_GREEN);
+    item(46, "WiFi", up ? WiFi.SSID() : String("disconnected"), TFT_YELLOW);
+    item(91, "IP address", up ? WiFi.localIP().toString() : String("-"));
+  } else {
+    item(1, "Signal", up ? String(WiFi.RSSI()) + " dBm" : String("-"));
+    item(46, "Gateway", up ? WiFi.gatewayIP().toString() : String("-"));
+    item(91, "MAC address", WiFi.macAddress());
+  }
+}
+
+static void showPage(int p) {
+  if (p != page) tft.fillScreen(TFT_BLACK);
+  page = p;
+  drawStatus();
 }
 
 static void setStatus(const String &s) {
   updateStatus = s;
   Serial.println("update: " + s);
-  drawStatus();
+  showPage(0);
 }
 
 // GET over TLS, verified against the Mozilla root bundle. Follows GitHub's
@@ -199,7 +215,8 @@ static void drawQr(esp_qrcode_handle_t qr) {
         tft.fillRect(origin + x * px, origin + y * px, px, px, TFT_BLACK);
 }
 
-static void drawSetupScreen(const char *apName, const char *apPass) {
+// Setup page 1: the QR code.
+static void drawSetupQr(const char *apName, const char *apPass) {
   tft.fillScreen(TFT_BLACK);
 
   // Phone cameras read this format as "join this network".
@@ -209,18 +226,22 @@ static void drawSetupScreen(const char *apName, const char *apPass) {
   esp_qrcode_generate(&qr, join.c_str());
 
   tft.setTextPadding(0);
-  int x = tft.height() + 6;
-  auto text = [x](int y, const String &s, uint16_t colour) {
-    tft.setTextColor(colour, TFT_BLACK);
-    tft.drawString(s, x, y, 2);
-  };
-  text(2, "Scan to join", TFT_CYAN);
-  text(22, apName, TFT_YELLOW);
-  text(39, "password:", TFT_WHITE);
-  text(56, apPass, TFT_YELLOW);
-  text(78, "then open", TFT_WHITE);
-  text(95, "192.168.4.1", TFT_WHITE);
-  text(117, versionName(FW_BUILD), TFT_GREEN);
+  int x = tft.height() + 14;
+  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  tft.drawString("Scan", x, 30, 4);
+  tft.drawString("to join", x, 58, 4);
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  tft.drawString(versionName(FW_BUILD), x, 100, 2);
+}
+
+// Setup page 2: the same details in large type, for typing by hand.
+static void drawSetupText(const char *apName, const char *apPass) {
+  tft.fillScreen(TFT_BLACK);
+  line(1, "Join WiFi:", TFT_CYAN, 4);
+  line(28, apName, TFT_YELLOW, 4);
+  line(55, String("pw ") + apPass, TFT_YELLOW, 4);
+  line(82, "then open", TFT_CYAN, 4);
+  line(109, "192.168.4.1", TFT_WHITE, 4);
 }
 
 static void connectWiFi() {
@@ -243,14 +264,29 @@ static void connectWiFi() {
     wm.server->on("/u", refuse);
   });
   wm.setShowInfoUpdate(false);
-  wm.setAPCallback([&apName, &apPass](WiFiManager *) { drawSetupScreen(apName, apPass); });
-
   tft.fillScreen(TFT_BLACK);
   line(2, "Firmware " + versionName(FW_BUILD), TFT_GREEN, 4);
   line(40, "Connecting to WiFi...");
 
-  // Restart on timeout so a router that was merely slow to boot gets retried.
-  if (!wm.autoConnect(apName, apPass)) ESP.restart();
+  // Non-blocking, so the setup screen can alternate while the portal waits.
+  wm.setConfigPortalBlocking(false);
+  if (!wm.autoConnect(apName, apPass)) {
+    uint32_t flipped = 0;
+    bool showQr = false;
+    do {
+      if (!flipped || millis() - flipped >= 6000) {
+        flipped = millis();
+        showQr = !showQr;
+        if (showQr)
+          drawSetupQr(apName, apPass);
+        else
+          drawSetupText(apName, apPass);
+      }
+      delay(10);
+      // Restart on timeout so a router that was merely slow to boot gets retried.
+      if (!wm.getConfigPortalActive()) ESP.restart();
+    } while (!wm.process());
+  }
   tft.fillScreen(TFT_BLACK);
 }
 
@@ -271,12 +307,12 @@ void setup() {
 }
 
 void loop() {
-  static uint32_t lastCheck = millis(), lastDraw = 0, wifiHeld = 0;
+  static uint32_t lastCheck = millis(), lastFlip = millis(), wifiHeld = 0;
   uint32_t now = millis();
 
   if (now - lastCheck >= CHECK_INTERVAL_MS || digitalRead(BUTTON_CHECK) == LOW) {
     if (checkForUpdate()) markHealthy();
-    lastCheck = millis();
+    lastCheck = lastFlip = millis();  // leave the result on screen
   }
   // Still running and online after 5 minutes counts as healthy even if GitHub is unreachable.
   if (now > CHECK_INTERVAL_MS && WiFi.status() == WL_CONNECTED) markHealthy();
@@ -290,9 +326,9 @@ void loop() {
     ESP.restart();
   }
 
-  if (now - lastDraw >= 2000) {
-    lastDraw = now;
-    drawStatus();
+  if (millis() - lastFlip >= 4000) {
+    lastFlip = millis();
+    showPage(1 - page);
   }
   delay(20);
 }
