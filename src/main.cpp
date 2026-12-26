@@ -186,6 +186,7 @@ static void markHealthy() {
 }
 
 static void connectWiFi() {
+  WiFi.mode(WIFI_STA);  // radio on: the MAC reads as zero and esp_random() is weak without it
   WiFiManager wm;
   String apName = "TTGO-" + WiFi.macAddress().substring(12);
   apName.replace(":", "");
@@ -193,7 +194,6 @@ static void connectWiFi() {
   // Random per-device hotspot password, shown only on the screen.
   String apPass = prefs.getString("appass", "");
   if (apPass.isEmpty()) {
-    WiFi.mode(WIFI_STA);  // radio on, so esp_random() is truly random
     apPass = String(10000000 + esp_random() % 90000000);
     prefs.putString("appass", apPass);
   }
