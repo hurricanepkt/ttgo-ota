@@ -8,6 +8,7 @@
 #include <Update.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <esp_mac.h>
 #include <esp_ota_ops.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
@@ -186,10 +187,12 @@ static void markHealthy() {
 }
 
 static void connectWiFi() {
-  WiFi.mode(WIFI_STA);  // radio on: the MAC reads as zero and esp_random() is weak without it
+  WiFi.mode(WIFI_STA);  // radio on: esp_random() is weak without it
   WiFiManager wm;
-  String apName = "TTGO-" + WiFi.macAddress().substring(12);
-  apName.replace(":", "");
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);  // from eFuse, so valid before WiFi starts
+  char apName[10];
+  snprintf(apName, sizeof(apName), "TTGO-%02X%02X", mac[4], mac[5]);
 
   // Random per-device hotspot password, shown only on the screen.
   String apPass = prefs.getString("appass", "");
@@ -211,7 +214,7 @@ static void connectWiFi() {
     tft.fillScreen(TFT_BLACK);
     line(2, "WiFi setup", TFT_CYAN, 4);
     line(36, "1. On your phone, join:");
-    line(54, "   " + apName, TFT_YELLOW);
+    line(54, "   " + String(apName), TFT_YELLOW);
     line(72, "   password " + apPass, TFT_YELLOW);
     line(94, "2. Open 192.168.4.1");
     line(116, "Firmware " + versionName(FW_BUILD), TFT_GREEN);
@@ -222,7 +225,7 @@ static void connectWiFi() {
   line(40, "Connecting to WiFi...");
 
   // Restart on timeout so a router that was merely slow to boot gets retried.
-  if (!wm.autoConnect(apName.c_str(), apPass.c_str())) ESP.restart();
+  if (!wm.autoConnect(apName, apPass.c_str())) ESP.restart();
   tft.fillScreen(TFT_BLACK);
 }
 
