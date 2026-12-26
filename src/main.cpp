@@ -6,6 +6,7 @@
 #include <Preferences.h>
 #include <TFT_eSPI.h>
 #include <Update.h>
+#include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
 #include <esp_mac.h>
@@ -31,6 +32,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 TFT_eSPI tft;
 Preferences prefs;
+WebServer web(80);  // read-only status page
 String updateStatus = "not checked yet";
 int page = 0;  // the status screen alternates between two pages
 
@@ -203,6 +205,37 @@ static void markHealthy() {
   esp_ota_mark_app_valid_cancel_rollback();
 }
 
+// SSIDs are arbitrary text from the air, so escape them before putting them in HTML.
+static String escapeHtml(String s) {
+  s.replace("&", "&amp;");
+  s.replace("<", "&lt;");
+  s.replace(">", "&gt;");
+  return s;
+}
+
+static void sendStatusPage() {
+  uint32_t up = millis() / 1000;
+  String html = F("<!DOCTYPE html><meta charset=utf-8>"
+                  "<meta name=viewport content='width=device-width,initial-scale=1'>"
+                  "<meta http-equiv=refresh content=10><title>TTGO status</title>"
+                  "<style>body{font:18px system-ui,'Segoe UI',Arial,Papyrus,'Comic Sans MS',sans-serif;"
+                  "margin:1.5em}th{text-align:left;padding-right:1.5em}td,th{padding-block:.2em}</style>"
+                  "<h1>TTGO T-Display</h1><table>");
+  auto row = [&html](const char *name, const String &value) {
+    html += String("<tr><th>") + name + "<td>" + escapeHtml(value);
+  };
+  row("Firmware", versionName(FW_BUILD));
+  row("Update", updateStatus);
+  row("WiFi", WiFi.SSID());
+  row("Signal", String(WiFi.RSSI()) + " dBm");
+  row("IP address", WiFi.localIP().toString());
+  row("Gateway", WiFi.gatewayIP().toString());
+  row("MAC address", WiFi.macAddress());
+  row("Uptime", String(up / 86400) + "d " + (up / 3600 % 24) + "h " + (up / 60 % 60) + "m");
+  html += "</table><p><a href='https://github.com/" REPO "/releases'>Releases</a>";
+  web.send(200, "text/html", html);
+}
+
 // Draws a QR code filling the left square of the screen, with a white border.
 static void drawQr(esp_qrcode_handle_t qr) {
   int size = esp_qrcode_get_size(qr);
@@ -303,10 +336,13 @@ void setup() {
   connectWiFi();
   Serial.println("connected: " + WiFi.localIP().toString());
   drawStatus();
+  web.on("/", HTTP_GET, sendStatusPage);
+  web.begin();
   if (checkForUpdate()) markHealthy();
 }
 
 void loop() {
+  web.handleClient();
   static uint32_t lastCheck = millis(), lastFlip = millis(), wifiHeld = 0;
   uint32_t now = millis();
 

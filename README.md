@@ -16,6 +16,7 @@ This erases saved WiFi settings.
 
 ## Device
 - **First boot:** scan the QR code to join the `TTGO-xxxx` hotspot (or use the password on screen), then open `192.168.4.1`. The password is the last 8 hex digits of the MAC, so anyone nearby can work it out while the hotspot is up.
+- **Status page:** `http://<device IP>/`, read-only, visible to anyone on the network.
 - **Button GPIO35:** check for an update now.
 - **Button GPIO0, hold 3 s:** forget WiFi.
 
